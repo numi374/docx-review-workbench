@@ -149,7 +149,7 @@ def run(url,folder,inspect):
                 wait_status(page, "已导入修改说明")
                 paragraphs = page.locator("#right p[data-anchor]:visible")
                 first = next(i for i, text in enumerate(paragraphs.all_inner_texts()) if text.strip() == "复核期限为五天。")
-                paragraphs.nth(first).hover()
+                paragraphs.nth(first).locator("ins[data-change-id]:visible").first.hover()
                 card = page.locator("#hover-reasons")
                 expect(card).to_be_visible()
                 expect(card).to_contain_text("调整时限")

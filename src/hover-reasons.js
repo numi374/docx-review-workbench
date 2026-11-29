@@ -26,12 +26,29 @@ export function createHoverReasons(card, panels, render) {
     card.hidden = true;
   }
 
-  function paragraphAtPointer() {
+  function changeAtPointer() {
     if (!enabled || dragging || !pointer) return null;
     const { x, y } = pointer;
     const target = document.elementFromPoint(x, y);
     const panel = panels.find(({ host }) => host === target);
-    return panel?.root.elementFromPoint(x, y)?.closest('[data-anchor]') ?? null;
+    const hit = panel?.root.elementFromPoint(x, y);
+    const block = hit?.closest('[data-anchor]');
+    if (!block) return null;
+    const mark = hit.closest('ins[data-change-id], del[data-change-id], .rev-format-marker[data-change-id]');
+    if (mark) {
+      if (mark.classList.contains('change-common')) return null;
+      return { element: mark, block, changeId: mark.dataset.changeId };
+    }
+    // Every visible character in a newly inserted or removed paragraph is a change.
+    if (block.classList.contains(panel.side === 'left' ? 'not-in-edited' : 'not-in-original')) {
+      return { element: block, block, changeId: null };
+    }
+    // A paragraph-mark edit changes only the narrow indicator at the paragraph edge.
+    if (block.matches('.rev-para-ins[data-change-id], .rev-para-del[data-change-id]') &&
+        x <= block.getBoundingClientRect().left + 3) {
+      return { element: block, block, changeId: block.dataset.changeId };
+    }
+    return null;
   }
 
   function place() {
@@ -78,26 +95,26 @@ export function createHoverReasons(card, panels, render) {
   function update() {
     if (!enabled || dragging || !pointer) return;
     if (card.contains(document.elementFromPoint(pointer.x, pointer.y))) return cancelTimer();
-    const block = paragraphAtPointer();
-    if (block && block === current) {
+    const change = changeAtPointer();
+    if (change && change.element === current) {
       cancelTimer();
       return;
     }
-    if (pending && pending.block === block) return;
+    if (pending && pending.element === change?.element) return;
     cancelTimer();
-    if (!block && !current) return;
-    pending = { block };
-    if (block && current) leaving = setTimeout(() => {
+    if (!change && !current) return;
+    pending = change;
+    if (change && current) leaving = setTimeout(() => {
       current = null;
       card.hidden = true;
     }, leaveDelay);
     timer = setTimeout(() => {
       pending = null;
-      if (!block || block !== paragraphAtPointer() || !render(block)) return close();
-      current = block;
+      if (!change || change.element !== changeAtPointer()?.element || !render(change)) return close();
+      current = change.element;
       card.scrollTop = 0;
       place();
-    }, block ? hoverDelay : leaveDelay);
+    }, change ? hoverDelay : leaveDelay);
   }
 
   document.addEventListener('pointermove', (event) => {

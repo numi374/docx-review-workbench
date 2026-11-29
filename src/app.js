@@ -169,15 +169,15 @@ function setAnnotationMode(active) {
   if (!active && selectionPin && !reanchoring && !saving) dialog.close();
 }
 
-function renderHoverReasons(block) {
+function renderHoverReasons({ block, changeId }) {
   if (!current || running || dialog.open || !records.length) return false;
   const side = block.getRootNode().host.id;
   const anchor = block.dataset.anchor;
   const data = positionsBySide[side];
   const position = data.positions.get(anchor);
   if (!position) return false;
-  const ids = new Set(changes.filter((change) => change.anchors.includes(anchor)).map((change) => change.id));
-  for (const span of data.spansByEntry[data.entries.indexOf(position)] ?? []) ids.add(span.id);
+  const ids = changeId ? new Set([changeId]) :
+    new Set(changes.filter((change) => change.anchors.includes(anchor)).map((change) => change.id));
   const reasons = new Map();
   for (const [i, note] of records.entries()) {
     const result = assessments[note.id];
