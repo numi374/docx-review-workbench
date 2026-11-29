@@ -1,7 +1,7 @@
 const gap = 8;
 const minimumHeight = 112;
 const minimumWidth = 192;
-const hoverDelay = 2000;
+const hoverDelay = 1000;
 const leaveDelay = 360;
 
 export function createHoverReasons(card, panels, render) {
