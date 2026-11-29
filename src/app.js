@@ -9,6 +9,7 @@ import { noteDocumentText, parseNotes, assessNotes } from './notes.mjs';
 import { annotationSuggestion, makeFeedback } from './feedback.mjs';
 import { createHoverReasons } from './hover-reasons';
 import { createReasonLibrary } from './reason-library';
+import { createSelectionTranslation } from './selection-translation';
 import {
   compactAnnotation, createProject, exportProject, getActive, getFile, getLegacy, getProject, listProjects, restoreProject,
   saveNewProject, saveRound, setActive, stageFile, wasMigrated,
@@ -99,6 +100,7 @@ function mountDocument(panel, source) {
   panel.observer = new ResizeObserver(() => {
     anchorPairs.clear();
     hoverReasons.reposition();
+    translation.reposition();
     scheduleSelectionPlacement();
   });
   panel.observer.observe(sheet);
@@ -154,9 +156,12 @@ function linkedNotes(changeId) {
 
 const reasonLibrary = createReasonLibrary(byId, action);
 const hoverReasons = createHoverReasons(byId('hover-reasons'), panels, renderHoverReasons);
+const translation = createSelectionTranslation(byId('translation-card'), byId('translation-result'),
+  byId('translation-close'), placeSelectionPopover);
 
 function setAnnotationMode(active) {
   annotationMode = active;
+  translation.close();
   modeButton.setAttribute('aria-pressed', String(active));
   byId('workspace').classList.toggle('annotation-mode', active);
   if (active) window.getSelection()?.removeAllRanges();
@@ -206,6 +211,7 @@ function renderHoverReasons(block) {
     reasons.get(key).append(entry);
   }
   byId('hover-records').replaceChildren(...reasons.values());
+  if (reasons.size) translation.close();
   return reasons.size > 0;
 }
 
@@ -231,9 +237,12 @@ function scheduleSelectionPlacement() {
 }
 
 function placeSelectionEditor() {
-  if (!selectionPin) return;
-  const rect = selectionPin.getBoundingClientRect();
-  const host = byId(editing.side).getBoundingClientRect();
+  if (selectionPin) placeSelectionPopover(dialog, selectionPin, byId(editing.side));
+}
+
+function placeSelectionPopover(popover, pin, panel) {
+  const rect = pin.getBoundingClientRect();
+  const host = panel.getBoundingClientRect();
   const gap = 8;
   const width = document.documentElement.clientWidth;
   const height = document.documentElement.clientHeight;
@@ -241,12 +250,12 @@ function placeSelectionEditor() {
   const lower = Math.max(upper, Math.min(height, host.bottom));
   const top = Math.min(lower, Math.max(upper, rect.top));
   const bottom = Math.min(lower, Math.max(upper, rect.bottom));
-  const card = dialog.getBoundingClientRect();
+  const card = popover.getBoundingClientRect();
   const below = height - bottom - 2 * gap;
   const above = top - 2 * gap;
   const y = card.height <= below || below >= above ? bottom + gap : top - card.height - gap;
-  dialog.style.left = Math.max(gap, Math.min(rect.left, width - card.width - gap)) + 'px';
-  dialog.style.top = Math.max(gap, Math.min(y, height - card.height - gap)) + 'px';
+  popover.style.left = Math.max(gap, Math.min(rect.left, width - card.width - gap)) + 'px';
+  popover.style.top = Math.max(gap, Math.min(y, height - card.height - gap)) + 'px';
 }
 
 new ResizeObserver(scheduleSelectionPlacement).observe(dialog);
@@ -549,6 +558,7 @@ function locateAndLink(annotation, panel, range) {
 }
 
 function startReanchor(id) {
+  if (id) translation.close();
   if (reanchoring && id !== reanchoring && selectionPin && editing?.id === reanchoring) dialog.close();
   reanchoring = id;
   hoverReasons.enable(!annotationMode && !id);
@@ -712,6 +722,7 @@ async function displayRound(nextProject, nextRound, files, commit, previousRound
 
 async function run(message, task) {
   if (running || saving) return;
+  translation.close();
   hoverReasons.close();
   if (dialog.open) dialog.close();
   running = true;
@@ -756,6 +767,7 @@ async function saveAnnotations(annotations, counter = current.nextAnnotationNumb
 
 function editAnnotation(annotation, pin = null) {
   if (running || saving) return;
+  translation.close();
   hoverReasons.close();
   editing = annotation;
   selectionPin = pin;
@@ -818,6 +830,7 @@ async function openProject(id, roundId) {
 for (const panel of panels) {
   const other = panels.find((entry) => entry !== panel);
   panel.host.addEventListener('scroll', () => {
+    translation.reposition();
     if (selectionPin && editing?.side === panel.side) scheduleSelectionPlacement();
     const ignored = scrollExpected.get(panel.host);
     scrollExpected.delete(panel.host);
@@ -836,16 +849,22 @@ for (const panel of panels) {
 
 modeButton.addEventListener('click', () => setAnnotationMode(!annotationMode));
 document.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0 || (!annotationMode && !reanchoring)) return;
+  if (event.button !== 0) return;
   selectionPanel = panels.find(({ host }) => event.composedPath().includes(host)) ?? null;
 }, true);
 document.addEventListener('pointercancel', () => { selectionPanel = null; }, true);
 document.addEventListener('pointerup', (event) => {
   const panel = selectionPanel;
   selectionPanel = null;
-  if (event.button !== 0 || !panel || running || saving || !current || (!annotationMode && !reanchoring)) return;
+  if (event.button !== 0 || !panel || running || saving || !current) return;
   const selection = captureAnchor(panel.root, panel.side);
   if (!selection) return;
+  if (!annotationMode && !reanchoring) {
+    if (dialog.open) return;
+    hoverReasons.close();
+    translation.show(selection.model.quote, selection.pin, panel.host);
+    return;
+  }
   const selected = retainSelectedChanges(selection.model);
   if (!reanchoring) return editAnnotation(selected, selection.pin);
   const previous = current.annotations.find((note) => note.id === reanchoring);
@@ -1214,6 +1233,11 @@ byId('restore-file').addEventListener('change', (event) => {
 
 document.addEventListener('keydown', (event) => {
   if (event.isComposing || event.defaultPrevented) return;
+  if (event.key === 'Escape' && translation.open) {
+    event.preventDefault();
+    translation.close();
+    return;
+  }
   if (event.ctrlKey && event.altKey && !event.metaKey && !event.shiftKey && event.code === 'KeyM') {
     if (event.target.closest('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]:modal')) return;
     event.preventDefault();

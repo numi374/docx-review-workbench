@@ -91,6 +91,9 @@ pre, .change-text { font: inherit; white-space: pre-wrap; overflow-wrap: anywher
 }
 #hover-reasons { width: min(24rem, calc(100vw - 16px)); max-height: min(22rem, 49dvh); overflow-wrap: anywhere; }
 #hover-title { margin-bottom: .45rem; }
+#translation-card { width: min(24rem, calc(100vw - 16px)); max-height: min(18rem, 45dvh); }
+#translation-close { border: 0; background: transparent; padding: 0 .35rem; font-size: 1.25rem; }
+#translation-result { margin-top: .4rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 #hover-records article + article { border-top: 1px solid #e1e7ee; margin-top: .55rem; padding-top: .55rem; }
 .hover-reason { line-height: 1.55; white-space: pre-wrap; }
 .hover-record { font-size: .86rem; margin-top: .3rem; }

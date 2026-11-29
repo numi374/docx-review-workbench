@@ -1,11 +1,14 @@
 const gap = 8;
 const minimumHeight = 112;
 const minimumWidth = 192;
+const hoverDelay = 2000;
+const leaveDelay = 360;
 
 export function createHoverReasons(card, panels, render) {
   let current = null;
   let pending = null;
   let timer = 0;
+  let leaving = 0;
   let frame = 0;
   let pointer = null;
   let enabled = true;
@@ -13,6 +16,7 @@ export function createHoverReasons(card, panels, render) {
 
   function cancelTimer() {
     clearTimeout(timer);
+    clearTimeout(leaving);
     pending = null;
   }
 
@@ -83,13 +87,17 @@ export function createHoverReasons(card, panels, render) {
     cancelTimer();
     if (!block && !current) return;
     pending = { block };
+    if (block && current) leaving = setTimeout(() => {
+      current = null;
+      card.hidden = true;
+    }, leaveDelay);
     timer = setTimeout(() => {
       pending = null;
       if (!block || block !== paragraphAtPointer() || !render(block)) return close();
       current = block;
       card.scrollTop = 0;
       place();
-    }, block ? 145 : 360);
+    }, block ? hoverDelay : leaveDelay);
   }
 
   document.addEventListener('pointermove', (event) => {
