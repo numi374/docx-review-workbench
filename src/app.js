@@ -1,7 +1,7 @@
 import DOMPurify from 'dompurify';
 import { buildChangeItems } from './upstream/model/changes';
 import { buildDocIndex } from './upstream/model/docIndex';
-import { markCommon, mergeJoinedParagraphs, prepareRenderedDocument } from './upstream/ui/renderedDocument';
+import { documentCss, markCommon, mergeJoinedParagraphs, prepareRenderedDocument } from './upstream/ui/renderedDocument';
 import { captureAnchor, resolveRange } from './anchors';
 import { mapScrollTop, measureBlocks, pairOffsets } from './upstream/ui/scrollMapping';
 import { annotationEvidence, carryAnnotation, indexPositions, locateChange, positionLabel } from './contexts';
@@ -12,7 +12,7 @@ import { createReasonLibrary } from './reason-library';
 import { createSelectionTranslation } from './selection-translation';
 import {
   compactAnnotation, createProject, exportProject, getActive, getFile, getLegacy, getProject, listProjects, restoreProject,
-  saveNewProject, saveRound, setActive, stageFile, wasMigrated,
+  saveNewProject, saveReference, saveRound, setActive, stageFile, wasMigrated,
 } from './storage';
 import panelCss from './panel.css?inline';
 import './style.css';
@@ -27,6 +27,8 @@ const panels = Object.entries(sides).map(([side, label]) => {
   const host = byId(side);
   return { side, label, host, root: host.attachShadow({ mode: 'open' }) };
 });
+const referenceDocument = byId('reference-document');
+const referenceRoot = referenceDocument.attachShadow({ mode: 'open' });
 const dialog = byId('comment-dialog');
 const modeButton = byId('annotation-mode');
 const newEngine = () => new Worker(new URL('./engine.worker.js', import.meta.url), { type: 'module' });
@@ -51,6 +53,7 @@ let saving = false;
 let reanchoring = null;
 let placed = [];
 let anchorPairs = new Map();
+let referenceScrollTop = 0;
 const scrollExpected = new WeakMap();
 
 function status(message, error = false) {
@@ -373,6 +376,8 @@ function updateProjectSummary() {
   byId('new-project').disabled = running || saving;
   byId('project-select').disabled = running || saving;
   byId('compare').disabled = running || saving;
+  byId('reference-toggle').disabled = !project || running || saving;
+  byId('reference-replace').disabled = running || saving;
 }
 
 function renderNotes() {
@@ -605,7 +610,7 @@ function receive(candidate) {
       reject(new Error(event.message || '文档引擎加载失败'));
     };
     engine.postMessage({ appBaseUrl, original: candidate.original, edited: candidate.edited,
-      notes: candidate.notes, notesOnly: candidate.notesOnly });
+      notes: candidate.notes, notesOnly: candidate.notesOnly, reference: candidate.reference });
   });
 }
 
@@ -619,7 +624,7 @@ function newRound(base, revised, notes, baseRoundId, order) {
   };
 }
 
-function decodeNotes(bytes) {
+function decodeText(bytes) {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
   try {
@@ -629,20 +634,69 @@ function decodeNotes(bytes) {
   }
 }
 
+async function renderReference(file) {
+  const sheet = dom('div', undefined, 'doc reference-doc');
+  let css = '';
+  if (/\.docx$/i.test(file.name)) {
+    const { html } = await receive({ reference: file });
+    const document = sanitizedDocument(html);
+    if (!document.body.textContent.trim() && !document.body.querySelector('img[src]')) {
+      throw new Error('中文参考稿没有可显示的正文');
+    }
+    css = documentCss(document);
+    sheet.append(...document.body.childNodes);
+  } else {
+    const text = decodeText(new Uint8Array(await file.arrayBuffer()));
+    if (!text.trim()) throw new Error('中文参考稿没有可显示的正文');
+    sheet.append(dom('pre', text));
+  }
+  return [dom('style', css + '\n' + panelCss), sheet];
+}
+
+function showReference(visible) {
+  const sheet = byId('reference-sheet');
+  if (!visible && !sheet.hidden) referenceScrollTop = referenceDocument.scrollTop;
+  sheet.hidden = !visible;
+  byId('columns').classList.toggle('with-reference', visible);
+  const toggle = byId('reference-toggle');
+  toggle.textContent = visible ? '隐藏中文参考' : project?.reference ? '显示中文参考' : '导入中文参考';
+  toggle.setAttribute('aria-expanded', String(visible));
+  if (visible) referenceDocument.scrollTop = referenceScrollTop;
+  anchorPairs.clear();
+}
+
+function mountReference(nodes) {
+  const name = byId('reference-name');
+  name.textContent = name.title = project.reference?.name ?? '';
+  referenceRoot.replaceChildren(...nodes);
+  referenceScrollTop = 0;
+  showReference(Boolean(project.reference));
+  referenceDocument.scrollTop = 0;
+}
+
 async function loadFiles(round) {
   const [original, edited, notes] = await Promise.all([getFile(round.base), getFile(round.revised), getFile(round.notes)]);
   return { original, edited, notes };
 }
 
 async function displayRound(nextProject, nextRound, files, commit, previousRound, preview = false) {
-  const result = await receive(files);
+  const result = await receive({ original: files.original, edited: files.edited, notes: files.notes });
+  const referenceChanged = project?.id !== nextProject.id || project?.reference?.hash !== nextProject.reference?.hash;
+  let referenceNodes = [];
+  if (referenceChanged && nextProject.reference) {
+    try {
+      referenceNodes = await renderReference(files.reference ?? await getFile(nextProject.reference));
+    } catch (error) {
+      referenceNodes = [dom('p', '中文参考稿无法读取，请更换文件。' + error.message)];
+    }
+  }
   const { analysis, document: source } = prepareRenderedDocument(result.html, (parsed) => {
     const index = buildDocIndex(result.html, () => parsed);
     return { index, items: buildChangeItems(result.revisions, index) };
   }, sanitizedDocument);
   if (!source.body.children.length) throw new Error('引擎没有输出可显示的正文');
   const notesText = result.description ? noteDocumentText(sanitizedDocument(result.description).body)
-    : files.notes ? decodeNotes(new Uint8Array(await files.notes.arrayBuffer())) : '';
+    : files.notes ? decodeText(new Uint8Array(await files.notes.arrayBuffer())) : '';
   const nextRecords = nextRound.noteRecords ?? parseNotes(notesText);
   const previousPanels = panels.map((panel) => ({ nodes: [...panel.root.childNodes], top: panel.host.scrollTop }));
   let nextPositions;
@@ -691,6 +745,7 @@ async function displayRound(nextProject, nextRound, files, commit, previousRound
     throw error;
   }
   project = saved;
+  if (referenceChanged) mountReference(referenceNodes);
   current = project.rounds.find((round) => round.id === nextRound.id);
   positionsBySide = nextPositions;
   changes = nextChanges;
@@ -960,6 +1015,25 @@ byId('project-select').addEventListener('change', (event) => {
 byId('new-project').addEventListener('click', () => setImportMode('project'));
 byId('new-round').addEventListener('click', () => setImportMode('round'));
 byId('cancel-import').addEventListener('click', () => setImportMode('hidden'));
+byId('reference-toggle').addEventListener('click', () => {
+  if (project.reference) showReference(byId('reference-sheet').hidden);
+  else byId('reference-file').click();
+});
+byId('reference-replace').addEventListener('click', () => byId('reference-file').click());
+byId('reference-file').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file || !project) return;
+  if (!/\.(docx|txt)$/i.test(file.name)) return status('中文参考稿支持 DOCX 和 TXT。', true);
+  await run('中文参考稿导入失败', async () => {
+    status('正在读取中文参考稿…');
+    const staged = await stageFile(file);
+    const nodes = await renderReference(file);
+    project = await saveReference(project.id, project.version, staged);
+    mountReference(nodes);
+    status('已保存中文参考稿');
+  });
+});
 byId('note-filter').addEventListener('change', renderNotes);
 byId('comment-filter').addEventListener('change', paintAnnotations);
 byId('notes-update').addEventListener('click', () => {
@@ -975,7 +1049,7 @@ byId('notes-update-file').addEventListener('change', async (event) => {
     const staged = await stageFile(file);
     const notesText = /\.docx$/i.test(file.name)
       ? noteDocumentText(sanitizedDocument((await receive({ notes: file, notesOnly: true })).description).body)
-      : decodeNotes(new Uint8Array(await file.arrayBuffer()));
+      : decodeText(new Uint8Array(await file.arrayBuffer()));
     const noteRecords = parseNotes(notesText);
     const nextAssessments = assessNotes(noteRecords, changes, positionsBySide);
     // Ordinal record IDs can shift when a heading or malformed row is added.
@@ -1222,7 +1296,7 @@ byId('restore-file').addEventListener('change', (event) => {
     const round = restored.rounds.at(-1);
     const localFile = (ref) => ref ? new File([staged.find((item) => item.ref.hash === ref.hash).file], ref.name, { type: ref.type }) : null;
     await displayRound(restored, round, { original: localFile(round.base), edited: localFile(round.revised),
-      notes: localFile(round.notes) }, async (readyRound) => {
+      notes: localFile(round.notes), reference: localFile(restored.reference) }, async (readyRound) => {
       const saved = { ...restored, rounds: [...restored.rounds.slice(0, -1), readyRound] };
       await saveNewProject(saved, staged);
       return saved;

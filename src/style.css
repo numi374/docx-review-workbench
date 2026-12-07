@@ -52,9 +52,14 @@ main { padding: .85rem 1.35rem 1.3rem; }
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, 25%); gap: .75rem; }
 .workspace.closed { grid-template-columns: minmax(0, 1fr); }
 .columns { display: grid; gap: .55rem; grid-template-columns: minmax(0, var(--left, 50fr)) minmax(0, var(--right, 50fr)); }
+.columns.with-reference { grid-template-columns: minmax(0, var(--left, 50fr)) minmax(0, var(--right, 50fr)) minmax(0, 50fr); }
 .sheet, aside { min-width: 0; background: white; border: 1px solid #d5dee8; border-radius: 7px; }
 .sheet h2 { padding: .65rem .8rem; display: flex; align-items: baseline; gap: .55rem; border-bottom: 1px solid #e1e7ee; }
 .sheet h2 small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reference-heading { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #e1e7ee; }
+.reference-heading h2 { min-width: 0; border: 0; }
+#reference-title, #reference-replace { flex: none; }
+#reference-replace { padding: .16rem .48rem; margin-right: .55rem; font-size: .82rem; }
 .document, aside { height: max(400px, calc(100dvh - 236px)); overflow: auto; }
 main:has(.import[hidden]) :is(.document, aside) { height: max(400px, calc(100dvh - 167px)); }
 aside { padding: .8rem; }
@@ -131,6 +136,8 @@ blockquote { margin: 0; border-left: 3px solid #e2aa38; padding: .5rem; backgrou
   .top-controls { justify-content: flex-start; }
   #status { text-align: start; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
+  .columns.with-reference { grid-template-columns: minmax(0, var(--left, 50fr)) minmax(0, var(--right, 50fr)); }
+  #reference-sheet { grid-column: 1 / -1; }
   main:has(.import[hidden]) aside, aside { height: auto; }
   main:has(.import[hidden]) .document, .document { height: 59dvh; min-height: 310px; }
   main { padding: .7rem; }

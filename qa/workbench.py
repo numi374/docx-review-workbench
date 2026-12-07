@@ -470,6 +470,78 @@ def exercise(p, url, folder):
     print("PASS: notes, clipboard/export, 3 rounds, re-anchoring, browser restart, ZIP restore and legacy migration.")
 
 
+def chinese_reference(p, url, folder):
+    original, revised, second, *_ = create_inputs(folder)
+    reference = folder / "中文参考.docx"
+    doc = Document()
+    doc.add_heading("中文参考正文", level=1)
+    doc.add_paragraph().add_run("参考稿加粗").bold = True
+    doc.add_table(rows=1, cols=1).cell(0, 0).text = "参考稿表格"
+    for _ in range(65):
+        doc.add_paragraph("中文参考段落用于核对内容和顺序。")
+    doc.save(reference)
+
+    browser = p.chromium.launch(channel="msedge")
+    page = browser.new_page(viewport={"width": 1500, "height": 960})
+    page.goto(url)
+    import_round(page, revised, original=original)
+    panel = page.locator("#reference-sheet")
+    reader = page.locator("#reference-document")
+    toggle = page.locator("#reference-toggle")
+    file = page.locator("#reference-file")
+    expect(panel).to_be_hidden()
+    with page.expect_file_chooser() as chooser:
+        toggle.click()
+    chooser.value.set_files(reference)
+    expect(panel).to_be_visible()
+    expect(reader.get_by_text("参考稿加粗")).to_have_css("font-weight", "700")
+    expect(reader.locator("td")).to_contain_text("参考稿表格")
+    assert panel.bounding_box()["x"] > page.locator("#right").bounding_box()["x"]
+    review_count = page.locator("#jump option").count()
+    reader.evaluate("(element) => { element.scrollTop = 400; }")
+    assert page.locator("#left").evaluate("(element) => element.scrollTop") == 0
+    assert page.locator("#right").evaluate("(element) => element.scrollTop") == 0
+    toggle.click()
+    expect(panel).to_be_hidden()
+    toggle.click()
+    assert reader.evaluate("(element) => element.scrollTop") == 400
+    assert page.locator("#jump option").count() == review_count
+    file.set_input_files({"name": "损坏.docx", "mimeType": "application/octet-stream", "buffer": b"invalid"})
+    wait_status(page, "中文参考稿导入失败")
+    expect(page.locator("#reference-name")).to_have_text(reference.name)
+    expect(reader.locator("td")).to_contain_text("参考稿表格")
+    page.reload()
+    wait_status(page, "已恢复")
+    expect(page.locator("#reference-name")).to_have_text(reference.name)
+    expect(reader.get_by_text("参考稿加粗")).to_be_visible()
+    import_round(page, second)
+    expect(page.locator("#reference-name")).to_have_text(reference.name)
+
+    plain = "中文参考更新\n\n第二段保留换行。"
+    with page.expect_file_chooser() as chooser:
+        page.locator("#reference-replace").click()
+    chooser.value.set_files({"name": "替换稿.txt", "mimeType": "text/plain", "buffer": plain.encode("utf-8")})
+    wait_status(page, "已保存中文参考稿")
+    assert reader.locator("pre").text_content() == plain
+    page.set_viewport_size({"width": 740, "height": 900})
+    assert panel.bounding_box()["y"] > page.locator("#right").bounding_box()["y"]
+    page.locator("#history").click()
+    with page.expect_download() as download:
+        page.locator("#backup").click()
+    backup = folder / "chinese-reference.zip"
+    download.value.save_as(backup)
+    with ZipFile(backup) as bundle:
+        saved = json.loads(bundle.read("project.json"))["project"]
+        assert bundle.read("files/" + saved["reference"]["hash"]).decode("utf-8") == plain
+    page.locator("#history").click()
+    page.locator("#restore-file").set_input_files(backup)
+    wait_status(page, "已恢复备份")
+    expect(page.locator("#reference-name")).to_have_text("替换稿.txt")
+    assert reader.locator("pre").text_content() == plain
+    browser.close()
+    print("PASS: independent third column, DOCX and TXT, responsive layout, replacement, reload, round and ZIP restore.")
+
+
 def real_sample(p, url, samples):
     browser = p.chromium.launch(channel="msedge")
     page = browser.new_page(viewport={"width": 1600, "height": 1050})
@@ -529,5 +601,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with TemporaryDirectory() as folder, sync_playwright() as p:
         exercise(p, args.url, Path(folder))
+        chinese_reference(p, args.url, Path(folder))
         if args.samples:
             real_sample(p, args.url, args.samples.resolve())

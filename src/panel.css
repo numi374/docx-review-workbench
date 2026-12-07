@@ -25,6 +25,8 @@
 }
 
 .doc img { max-width: 100%; height: auto; }
+.doc.reference-doc { --reading-font: "Songti SC", "Noto Serif SC", SimSun, serif; }
+.doc.reference-doc pre { margin: 0; font: inherit; white-space: pre-wrap; }
 .doc[data-side="left"] :is(ins, .not-in-original, tr.rev-row-ins, .rev-ins-marker),
 .doc[data-side="right"] :is(del, .not-in-edited, tr.rev-row-del, .rev-para-mark-del, .rev-del-marker, .rev-move-from-marker),
 .doc .merged-into-next { display: none !important; }

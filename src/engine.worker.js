@@ -3,7 +3,7 @@ import { normalizeDocxText } from './upstream/engine/normalizeText';
 import { tagRedline } from './upstream/engine/tagRedline';
 
 let ready;
-self.addEventListener('message', async ({ data: { original, edited, notes, appBaseUrl, notesOnly } }) => {
+self.addEventListener('message', async ({ data: { original, edited, notes, reference, appBaseUrl, notesOnly } }) => {
   try {
     self.postMessage({ stage: '正在加载本地 Docxodus 引擎…' });
     ready ??= initialize(new URL('wasm/', appBaseUrl).href).then(() => {
@@ -18,6 +18,10 @@ self.addEventListener('message', async ({ data: { original, edited, notes, appBa
     }
     if (notesOnly) {
       self.postMessage({ description: await convertDocxToHtml(notes) });
+      return;
+    }
+    if (reference) {
+      self.postMessage({ html: await convertDocxToHtml(reference, { renderFootnotesAndEndnotes: true }) });
       return;
     }
     if (!original) return;

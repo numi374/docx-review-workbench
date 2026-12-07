@@ -35,12 +35,20 @@
       <label class="width-label">栏宽<input type="range" id="width" min="30" max="70" value="50"></label>
       <button id="new-round" type="button" disabled>导入新轮次</button>
       <button id="annotation-mode" type="button" aria-pressed="false" title="Ctrl + Alt + M">批注模式</button>
+      <button id="reference-toggle" type="button" aria-controls="reference-sheet" aria-expanded="false" disabled>导入中文参考</button>
       <button id="toggle" type="button" aria-controls="details" aria-expanded="false">显示修改记录</button>
     </nav>
     <section id="workspace" class="workspace closed">
       <section id="columns" class="columns" aria-label="文档对比">
         <section class="sheet"><h2><span id="left-role">原文</span> <small id="left-name"></small></h2><div id="left" class="document"></div></section>
         <section class="sheet"><h2>二校稿 <small id="right-name"></small></h2><div id="right" class="document"></div></section>
+        <section id="reference-sheet" class="sheet" aria-labelledby="reference-title" hidden>
+          <div class="reference-heading">
+            <h2><span id="reference-title">中文参考</span> <small id="reference-name"></small></h2>
+            <button id="reference-replace" type="button">更换</button>
+          </div>
+          <div id="reference-document" class="document" lang="zh-CN" tabindex="0" aria-label="中文参考正文"></div>
+        </section>
       </section>
       <aside id="details" aria-label="复核详情" hidden>
         <section><h2>当前修改</h2><div id="change">比较后可使用工具栏的修改导航。</div></section>
@@ -124,6 +132,7 @@
     <div class="actions"><button id="backup" type="button">备份当前项目</button><button id="restore" type="button">恢复备份</button></div>
   </dialog>
   <input id="restore-file" type="file" accept=".zip,application/zip" hidden>
+  <input id="reference-file" type="file" accept=".docx,.txt" aria-label="中文参考文件" hidden>
   <script type="module" src="/src/app.js"></script>
 </body>
 </html>

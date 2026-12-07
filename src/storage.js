@@ -61,7 +61,19 @@ export async function saveNewProject(project, staged, migration = false) {
   await setMany(items, store);
 }
 
-export async function saveRound(projectId, round, expectedVersion, staged = [], append = false) {
+export function saveRound(projectId, round, expectedVersion, staged = [], append = false) {
+  return updateProject(projectId, expectedVersion, staged, (latest) => {
+    if (!append && !latest.rounds.some((item) => item.id === round.id)) throw new Error('校对轮次不存在。');
+    const rounds = append ? [...latest.rounds, round] : latest.rounds.map((item) => item.id === round.id ? round : item);
+    return { ...latest, rounds };
+  }, append ? round.id : null);
+}
+
+export function saveReference(projectId, expectedVersion, staged) {
+  return updateProject(projectId, expectedVersion, [staged], (latest) => ({ ...latest, reference: staged.ref }));
+}
+
+function updateProject(projectId, expectedVersion, staged, updateFields, activeRound = null) {
   return store('readwrite', (bucket) => new Promise((resolve, reject) => {
     const request = bucket.get(key(projectId));
     const transaction = bucket.transaction;
@@ -74,12 +86,10 @@ export async function saveRound(projectId, round, expectedVersion, staged = [], 
         if (!latest || latest.version !== expectedVersion) {
           throw new Error('此项目已在另一页面更新。请重新打开项目后再试。');
         }
-        if (!append && !latest.rounds.some((item) => item.id === round.id)) throw new Error('校对轮次不存在。');
-        const rounds = append ? [...latest.rounds, round] : latest.rounds.map((item) => item.id === round.id ? round : item);
-        saved = { ...latest, rounds, updatedAt: new Date().toISOString(), version: latest.version + 1 };
+        saved = { ...updateFields(latest), updatedAt: new Date().toISOString(), version: latest.version + 1 };
         for (const [name, value] of fileEntries(staged)) bucket.put(value, name);
         bucket.put(saved, key(projectId));
-        if (append) bucket.put({ projectId, roundId: round.id }, 'active');
+        if (activeRound) bucket.put({ projectId, roundId: activeRound }, 'active');
       } catch (error) {
         reject(error);
         transaction.abort();
@@ -89,7 +99,7 @@ export async function saveRound(projectId, round, expectedVersion, staged = [], 
 }
 
 function refsOf(project) {
-  const refs = [project.original];
+  const refs = [project.original, project.reference];
   for (const round of project.rounds) refs.push(round.base, round.revised, round.notes);
   return [...new Map(refs.filter(Boolean).map((ref) => [ref.hash, ref])).values()];
 }
@@ -132,6 +142,7 @@ const refValid = (ref) => object(ref) && text(ref.hash) && validHash(ref.hash) &
 
 function validate(project) {
   if (!object(project) || !text(project.id) || !text(project.name) || !refValid(project.original) ||
+      (project.reference != null && (!refValid(project.reference) || !/\.(docx|txt)$/i.test(project.reference.name))) ||
       !Array.isArray(project.rounds) || !project.rounds.length) throw new Error('备份缺少项目和原始文档信息。');
   const ids = new Set();
   for (const [index, round] of project.rounds.entries()) {
