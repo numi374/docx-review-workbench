@@ -54,6 +54,7 @@ let reanchoring = null;
 let placed = [];
 let anchorPairs = new Map();
 let referenceScrollTop = 0;
+let scrollLeader = panels[0];
 const scrollExpected = new WeakMap();
 
 function status(message, error = false) {
@@ -128,16 +129,26 @@ function visibleMatch(root, attribute, value) {
     .find((element) => element.getClientRects().length);
 }
 
-function scrollTo(panel, top) {
-  const clamped = Math.round(Math.max(0, Math.min(top, panel.host.scrollHeight - panel.host.clientHeight)));
-  if (Math.abs(panel.host.scrollTop - clamped) < 1) return;
-  scrollExpected.set(panel.host, clamped);
-  panel.host.scrollTop = clamped;
+function scrollRange(host) {
+  return Math.max(0, host.scrollHeight - host.clientHeight);
+}
+
+function scrollTo(host, top) {
+  const clamped = Math.round(Math.max(0, Math.min(top, scrollRange(host))));
+  if (Math.abs(host.scrollTop - clamped) < 1) return;
+  scrollExpected.set(host, clamped);
+  host.scrollTop = clamped;
+}
+
+function isFollowerScroll(host) {
+  const expected = scrollExpected.get(host);
+  scrollExpected.delete(host);
+  return expected !== undefined && Math.abs(expected - host.scrollTop) <= 1;
 }
 
 function reveal(panel, rect) {
   const scroller = panel.host;
-  scrollTo(panel, scroller.scrollTop + rect.top - scroller.getBoundingClientRect().top - scroller.clientHeight * .25);
+  scrollTo(scroller, scroller.scrollTop + rect.top - scroller.getBoundingClientRect().top - scroller.clientHeight * .25);
 }
 
 const confidenceLabel = { high: '高可信度', medium: '中可信度', low: '低可信度', none: '未匹配' };
@@ -464,6 +475,7 @@ function go(number, locate = true) {
   }));
   const linked = current.annotations.filter((note) => note.changeId === item.id || note.changeIds?.includes(item.id));
   for (const note of linked) detail.append(dom('p', note.comment, 'change-text'));
+  let reachedPanel;
   for (const panel of panels) {
     for (const element of panel.root.querySelectorAll('.selected, .deletion-context')) {
       element.classList.remove('selected', 'deletion-context');
@@ -475,11 +487,18 @@ function go(number, locate = true) {
       target.classList.add('deletion-context');
       detail.append(dom('small', '右栏虚线标出删除位置所在段落。', 'block-meta'));
     }
-    if (locate && target) reveal(panel, target.getBoundingClientRect());
+    if (locate && target) {
+      reveal(panel, target.getBoundingClientRect());
+      if (!reachedPanel || panel === scrollLeader) reachedPanel = panel;
+    }
     if (locate && !target && byId('sync').checked) {
       const other = panels.find((entry) => entry !== panel);
       requestAnimationFrame(() => syncPanel(other, panel));
     }
+  }
+  if (reachedPanel) {
+    scrollLeader = reachedPanel;
+    syncReferenceFrom(reachedPanel);
   }
   byId('prev').disabled = index === 0;
   byId('next').disabled = index === changes.length - 1;
@@ -492,7 +511,16 @@ function syncPanel(from, to) {
     anchorPairs.set(from.side, pairOffsets(measureBlocks(from.host), measureBlocks(to.host)));
   }
   const top = mapScrollTop(anchorPairs.get(from.side), from.host.scrollTop);
-  if (top !== null) scrollTo(to, top);
+  if (top !== null) scrollTo(to.host, top);
+  return top !== null;
+}
+
+function syncReferenceFrom(panel) {
+  if (!byId('sync').checked || byId('reference-sheet').hidden) return false;
+  const range = scrollRange(panel.host);
+  if (!range) return false;
+  scrollTo(referenceDocument, panel.host.scrollTop / range * scrollRange(referenceDocument));
+  return true;
 }
 
 function paintAnnotations() {
@@ -560,6 +588,8 @@ function locateAndLink(annotation, panel, range) {
   const choice = changes.findIndex((item) => item.id === annotation.changeId);
   if (choice >= 0) go(choice);
   reveal(panel, range.getBoundingClientRect());
+  scrollLeader = panel;
+  syncReferenceFrom(panel);
 }
 
 function startReanchor(id) {
@@ -661,7 +691,7 @@ function showReference(visible) {
   const toggle = byId('reference-toggle');
   toggle.textContent = visible ? '隐藏中文参考' : project?.reference ? '显示中文参考' : '导入中文参考';
   toggle.setAttribute('aria-expanded', String(visible));
-  if (visible) referenceDocument.scrollTop = referenceScrollTop;
+  if (visible && !syncReferenceFrom(scrollLeader)) scrollTo(referenceDocument, referenceScrollTop);
   anchorPairs.clear();
 }
 
@@ -670,8 +700,8 @@ function mountReference(nodes) {
   name.textContent = name.title = project.reference?.name ?? '';
   referenceRoot.replaceChildren(...nodes);
   referenceScrollTop = 0;
+  scrollTo(referenceDocument, 0);
   showReference(Boolean(project.reference));
-  referenceDocument.scrollTop = 0;
 }
 
 async function loadFiles(round) {
@@ -706,7 +736,7 @@ async function displayRound(nextProject, nextRound, files, commit, previousRound
   try {
     for (const panel of panels) {
       mountDocument(panel, source);
-      panel.host.scrollTop = 0;
+      scrollTo(panel.host, 0);
     }
     nextPositions = Object.fromEntries(panels.map((panel) => [panel.side, indexPositions(panel.root)]));
     nextChanges = analysis.items.map((change) => locateChange(change, nextPositions));
@@ -738,14 +768,16 @@ async function displayRound(nextProject, nextRound, files, commit, previousRound
       panel.observer?.disconnect();
       panel.root.replaceChildren(...previousPanels[i].nodes);
       if (panel.root.querySelector('.doc')) panel.observer?.observe(panel.root.querySelector('.doc'));
-      scrollTo(panel, previousPanels[i].top);
+      scrollTo(panel.host, previousPanels[i].top);
     }
     anchorPairs.clear();
     if (current) paintAnnotations();
     throw error;
   }
   project = saved;
+  scrollLeader = panels[0];
   if (referenceChanged) mountReference(referenceNodes);
+  else syncReferenceFrom(scrollLeader);
   current = project.rounds.find((round) => round.id === nextRound.id);
   positionsBySide = nextPositions;
   changes = nextChanges;
@@ -887,11 +919,11 @@ for (const panel of panels) {
   panel.host.addEventListener('scroll', () => {
     translation.reposition();
     if (selectionPin && editing?.side === panel.side) scheduleSelectionPlacement();
-    const ignored = scrollExpected.get(panel.host);
-    scrollExpected.delete(panel.host);
-    if (byId('sync').checked && (ignored === undefined || Math.abs(ignored - panel.host.scrollTop) > 1)) {
-      syncPanel(panel, other);
-    }
+    if (isFollowerScroll(panel.host)) return;
+    scrollLeader = panel;
+    if (!byId('sync').checked) return;
+    syncPanel(panel, other);
+    syncReferenceFrom(panel);
   }, { passive: true });
   panel.root.addEventListener('click', (event) => {
     if (dialog.open || window.getSelection().toString()) return;
@@ -901,6 +933,20 @@ for (const panel of panels) {
     if (note) editAnnotation(note.annotation);
   });
 }
+
+referenceDocument.addEventListener('scroll', () => {
+  if (isFollowerScroll(referenceDocument) || !byId('sync').checked || byId('reference-sheet').hidden) return;
+  const range = scrollRange(referenceDocument);
+  if (!range) return;
+  const progress = referenceDocument.scrollTop / range;
+  const other = panels.find((panel) => panel !== scrollLeader);
+  const leaderRange = scrollRange(scrollLeader.host);
+  scrollTo(scrollLeader.host, progress * leaderRange);
+  if (progress <= 0 || progress >= 1 || !leaderRange || !syncPanel(scrollLeader, other)) {
+    scrollTo(other.host, progress * scrollRange(other.host));
+  }
+}, { passive: true });
+byId('sync').addEventListener('change', () => syncReferenceFrom(scrollLeader));
 
 modeButton.addEventListener('click', () => setAnnotationMode(!annotationMode));
 document.addEventListener('pointerdown', (event) => {

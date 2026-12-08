@@ -472,6 +472,12 @@ def exercise(p, url, folder):
 
 def chinese_reference(p, url, folder):
     original, revised, second, *_ = create_inputs(folder)
+    for index, path in enumerate((original, revised, second)):
+        doc = Document(path)
+        for number in range(45):
+            doc.add_paragraph(f"第{number + 1}段の文章を照合します。")
+        doc.add_paragraph("末尾の条件を" + ("削除します。" if index == 0 else "確認します。"))
+        doc.save(path)
     reference = folder / "中文参考.docx"
     doc = Document()
     doc.add_heading("中文参考正文", level=1)
@@ -498,13 +504,49 @@ def chinese_reference(p, url, folder):
     expect(reader.locator("td")).to_contain_text("参考稿表格")
     assert panel.bounding_box()["x"] > page.locator("#right").bounding_box()["x"]
     review_count = page.locator("#jump option").count()
+    left, right = (page.locator("#" + side) for side in ("left", "right"))
+
+    def set_progress(pane, value):
+        pane.evaluate("(el, value) => { el.scrollTop = (el.scrollHeight - el.clientHeight) * value; }", value)
+
+    def progress(pane):
+        return pane.evaluate("(el) => el.scrollTop / (el.scrollHeight - el.clientHeight)")
+
+    def wait_progress(pane, value):
+        for _ in range(25):
+            if abs(progress(pane) - value) < .01:
+                return
+            page.wait_for_timeout(40)
+        raise AssertionError(f"Expected reading progress {value}, got {progress(pane)}")
+
+    set_progress(left, .38)
+    wait_progress(reader, .38)
+    assert progress(right) > 0
+    set_progress(right, .61)
+    wait_progress(reader, .61)
+    set_progress(reader, .22)
+    wait_progress(right, .22)
+    assert 0 < progress(left) < .4
+    set_progress(reader, 1)
+    wait_progress(left, 1)
+    wait_progress(right, 1)
+    set_progress(reader, 0)
+    wait_progress(left, 0)
+    wait_progress(right, 0)
+    page.locator("#jump").select_option(index=review_count - 1)
+    wait_progress(reader, 1)
+    page.locator("#sync").uncheck()
+    set_progress(left, 0)
+    set_progress(right, 0)
     reader.evaluate("(element) => { element.scrollTop = 400; }")
-    assert page.locator("#left").evaluate("(element) => element.scrollTop") == 0
-    assert page.locator("#right").evaluate("(element) => element.scrollTop") == 0
+    page.wait_for_timeout(120)
+    assert progress(left) == 0 and progress(right) == 0
     toggle.click()
     expect(panel).to_be_hidden()
     toggle.click()
     assert reader.evaluate("(element) => element.scrollTop") == 400
+    page.locator("#sync").check()
+    wait_progress(reader, 0)
     assert page.locator("#jump option").count() == review_count
     file.set_input_files({"name": "损坏.docx", "mimeType": "application/octet-stream", "buffer": b"invalid"})
     wait_status(page, "中文参考稿导入失败")
@@ -539,7 +581,7 @@ def chinese_reference(p, url, folder):
     expect(page.locator("#reference-name")).to_have_text("替换稿.txt")
     assert reader.locator("pre").text_content() == plain
     browser.close()
-    print("PASS: independent third column, DOCX and TXT, responsive layout, replacement, reload, round and ZIP restore.")
+    print("PASS: three-way scrolling, independent mode, DOCX and TXT, responsive layout, replacement, reload, round and ZIP restore.")
 
 
 def real_sample(p, url, samples):
